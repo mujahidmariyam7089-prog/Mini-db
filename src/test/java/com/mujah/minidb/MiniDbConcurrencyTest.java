@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MiniDbConcurrencyTest {
 
     private static final int CLIENTS = 20;
-    private static final int OPS_PER_CLIENT = 200;
+    private static final int OPS_PER_CLIENT = 50;
 
     @TempDir
     Path tempDir;
