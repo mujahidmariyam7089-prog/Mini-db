@@ -5,3 +5,7 @@ target/
 .DS_Store
 .idea/
 .vscode/
+*.ttl
+*.wal
+*.index
+*.tmp

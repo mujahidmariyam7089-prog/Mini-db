@@ -12,13 +12,13 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public class Database implements AutoCloseable {
 
-    private static final System.Logger LOGGER =
-            System.getLogger(Database.class.getName());
+    private static final System.Logger LOGGER = System.getLogger(Database.class.getName());
 
     private final String fileName;
     private final DiskManager diskManager;
     private final DiskBPlusTree index;
     private final WalManager wal;
+    private final TtlStore ttlStore;
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<String, Long> expiryTimes = new HashMap<>();
     private final ScheduledExecutorService expiryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -35,7 +35,9 @@ public class Database implements AutoCloseable {
         this.diskManager = new DiskManager(fileName);
         this.index = new DiskBPlusTree(fileName + ".index");
         this.wal = new WalManager(fileName + ".wal");
+        this.ttlStore = new TtlStore(fileName + ".ttl");
 
+        expiryTimes.putAll(ttlStore.load());
         recoverFromWal();
         startExpirySweeper();
     }
@@ -76,7 +78,7 @@ public class Database implements AutoCloseable {
                 }
             }
         }
-
+        persistTtls();
         wal.clear();
     }
 
@@ -87,7 +89,14 @@ public class Database implements AutoCloseable {
 
     private void applyDelete(String key) throws IOException {
         index.remove(key);
-        expiryTimes.remove(key);
+
+        if (expiryTimes.remove(key) != null) {
+            persistTtls();
+        }
+    }
+
+    private void persistTtls() throws IOException {
+        ttlStore.save(expiryTimes);
     }
 
     public void set(String key, String value) throws IOException {
@@ -110,7 +119,6 @@ public class Database implements AutoCloseable {
             Long expiry = expiryTimes.get(key);
 
             if (expiry != null && System.currentTimeMillis() >= expiry) {
-                expiryTimes.remove(key);
                 delete(key);
                 return null;
             }
@@ -343,8 +351,7 @@ public class Database implements AutoCloseable {
         try {
             long dataSize = diskManager.fileSize();
 
-            java.nio.file.Path indexPath =
-                    java.nio.file.Path.of(fileName + ".index");
+            java.nio.file.Path indexPath = java.nio.file.Path.of(fileName + ".index");
             long indexSize = java.nio.file.Files.exists(indexPath)
                     ? java.nio.file.Files.size(indexPath)
                     : 0;
@@ -410,7 +417,9 @@ public class Database implements AutoCloseable {
 
             wal.append("EXPIRE " + key + "=" + expiresAt);
             expiryTimes.put(key, expiresAt);
+            persistTtls();
             wal.clear();
+            maybeCompactWal();
             maybeCompactWal();
         } finally {
             lock.unlock();
@@ -430,7 +439,6 @@ public class Database implements AutoCloseable {
             long remainingMillis = expiry - System.currentTimeMillis();
 
             if (remainingMillis <= 0) {
-                expiryTimes.remove(key);
                 applyDelete(key);
                 return null;
             }
@@ -457,9 +465,7 @@ public class Database implements AutoCloseable {
 
             for (String key : new ArrayList<>(expiryTimes.keySet())) {
                 Long expiry = expiryTimes.get(key);
-
                 if (expiry != null && now >= expiry) {
-                    expiryTimes.remove(key);
                     applyDelete(key);
                 }
             }
