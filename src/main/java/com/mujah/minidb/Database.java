@@ -12,6 +12,9 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public class Database implements AutoCloseable {
 
+    private static final System.Logger LOGGER =
+            System.getLogger(Database.class.getName());
+
     private final String fileName;
     private final DiskManager diskManager;
     private final DiskBPlusTree index;
@@ -101,43 +104,55 @@ public class Database implements AutoCloseable {
     }
 
     public String get(String key) throws IOException {
-        Long expiry = expiryTimes.get(key);
+        lock.lock();
 
-        if (expiry != null && System.currentTimeMillis() >= expiry) {
-            expiryTimes.remove(key);
-            delete(key);
-            return null;
+        try {
+            Long expiry = expiryTimes.get(key);
+
+            if (expiry != null && System.currentTimeMillis() >= expiry) {
+                expiryTimes.remove(key);
+                delete(key);
+                return null;
+            }
+
+            Long offset = index.get(key);
+
+            if (offset == null) {
+                return null;
+            }
+
+            String line = diskManager.readLineAt(offset);
+
+            if (line == null) {
+                return null;
+            }
+
+            int equalsPosition = line.indexOf('=');
+
+            if (equalsPosition == -1) {
+                return null;
+            }
+
+            String storedKey = line.substring(0, equalsPosition);
+
+            if (!storedKey.equals(key)) {
+                return null;
+            }
+
+            return line.substring(equalsPosition + 1);
+        } finally {
+            lock.unlock();
         }
-
-        Long offset = index.get(key);
-
-        if (offset == null) {
-            return null;
-        }
-
-        String line = diskManager.readLineAt(offset);
-
-        if (line == null) {
-            return null;
-        }
-
-        int equalsPosition = line.indexOf('=');
-
-        if (equalsPosition == -1) {
-            return null;
-        }
-
-        String storedKey = line.substring(0, equalsPosition);
-
-        if (!storedKey.equals(key)) {
-            return null;
-        }
-
-        return line.substring(equalsPosition + 1);
     }
 
     public boolean exists(String key) throws IOException {
-        return index.get(key) != null;
+        lock.lock();
+
+        try {
+            return index.get(key) != null;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public long increment(String key) throws IOException {
@@ -177,19 +192,31 @@ public class Database implements AutoCloseable {
     }
 
     public int count() throws IOException {
-        return index.keys().size();
+        lock.lock();
+
+        try {
+            return index.keys().size();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public List<String> keys(String pattern) throws IOException {
-        List<String> result = new ArrayList<>();
+        lock.lock();
 
-        for (String key : index.keys()) {
-            if (matches(key, pattern)) {
-                result.add(key);
+        try {
+            List<String> result = new ArrayList<>();
+
+            for (String key : index.keys()) {
+                if (matches(key, pattern)) {
+                    result.add(key);
+                }
             }
-        }
 
-        return result;
+            return result;
+        } finally {
+            lock.unlock();
+        }
     }
 
     private boolean matches(String key, String pattern) {
@@ -244,39 +271,51 @@ public class Database implements AutoCloseable {
     }
 
     public List<String> listAll() throws IOException {
-        List<String> result = new ArrayList<>();
+        lock.lock();
 
-        for (String key : index.keys()) {
-            String value = get(key);
+        try {
+            List<String> result = new ArrayList<>();
 
-            if (value != null) {
-                result.add(key + " = " + value);
+            for (String key : index.keys()) {
+                String value = get(key);
+
+                if (value != null) {
+                    result.add(key + " = " + value);
+                }
             }
-        }
 
-        return result;
+            return result;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void compact() throws IOException {
-        List<String> keys = index.keys();
-        List<String> lines = new ArrayList<>();
+        lock.lock();
 
-        for (String key : keys) {
-            String value = get(key);
+        try {
+            List<String> keys = index.keys();
+            List<String> lines = new ArrayList<>();
 
-            if (value != null) {
-                lines.add(key + "=" + value);
+            for (String key : keys) {
+                String value = get(key);
+
+                if (value != null) {
+                    lines.add(key + "=" + value);
+                }
             }
-        }
 
-        List<Long> offsets = diskManager.rewriteAll(lines);
+            List<Long> offsets = diskManager.rewriteAll(lines);
 
-        index.clear();
+            index.clear();
 
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i);
-            String key = line.substring(0, line.indexOf('='));
-            index.put(key, offsets.get(i));
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                String key = line.substring(0, line.indexOf('='));
+                index.put(key, offsets.get(i));
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -286,22 +325,36 @@ public class Database implements AutoCloseable {
 
     public void close() throws IOException {
         expiryScheduler.shutdownNow();
-        index.close();
-        diskManager.close();
-        wal.close();
+
+        lock.lock();
+
+        try {
+            index.close();
+            diskManager.close();
+            wal.close();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public String stats() throws IOException {
-        long dataSize = diskManager.fileSize();
+        lock.lock();
 
-        java.nio.file.Path indexPath = java.nio.file.Path.of(fileName + ".index");
-        long indexSize = java.nio.file.Files.exists(indexPath)
-                ? java.nio.file.Files.size(indexPath)
-                : 0;
+        try {
+            long dataSize = diskManager.fileSize();
 
-        return "keys: " + count()
-                + "\ndata size: " + dataSize + " bytes"
-                + "\nindex size: " + indexSize + " bytes";
+            java.nio.file.Path indexPath =
+                    java.nio.file.Path.of(fileName + ".index");
+            long indexSize = java.nio.file.Files.exists(indexPath)
+                    ? java.nio.file.Files.size(indexPath)
+                    : 0;
+
+            return "keys: " + count()
+                    + "\ndata size: " + dataSize + " bytes"
+                    + "\nindex size: " + indexSize + " bytes";
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void exportTo(String snapshotFile) throws IOException {
@@ -393,7 +446,7 @@ public class Database implements AutoCloseable {
                 this::removeExpiredKeys,
                 1,
                 1,
-                java.util.concurrent.TimeUnit.SECONDS);
+                TimeUnit.SECONDS);
     }
 
     private void removeExpiredKeys() {
@@ -410,24 +463,31 @@ public class Database implements AutoCloseable {
                     applyDelete(key);
                 }
             }
-        } catch (IOException e) {
-            throw new RuntimeException(e);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(System.Logger.Level.ERROR,
+                    "Expiry sweep failed", e);
         } finally {
             lock.unlock();
         }
     }
 
     public List<String> scan(String startKey, String endKey) throws IOException {
-        List<String> result = new ArrayList<>();
+        lock.lock();
 
-        for (String key : index.keys()) {
-            if (key.compareTo(startKey) >= 0
-                    && key.compareTo(endKey) <= 0) {
-                result.add(key);
+        try {
+            List<String> result = new ArrayList<>();
+
+            for (String key : index.keys()) {
+                if (key.compareTo(startKey) >= 0
+                        && key.compareTo(endKey) <= 0) {
+                    result.add(key);
+                }
             }
-        }
 
-        return result;
+            return result;
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void maybeCompactWal() throws IOException {
@@ -438,5 +498,4 @@ public class Database implements AutoCloseable {
             operationsSinceCompaction = 0;
         }
     }
-
 }
