@@ -88,7 +88,9 @@ public class PageFile implements AutoCloseable {
 
         return pageId;
     }
-
+        public void sync() throws IOException {
+        file.getFD().sync();
+    }
     @Override
     public void close() throws IOException {
         file.close();
@@ -103,4 +105,5 @@ public class PageFile implements AutoCloseable {
             return size() > CACHE_CAPACITY;
         }
     };
+
 }

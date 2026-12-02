@@ -187,6 +187,9 @@ public class DiskBPlusTree implements AutoCloseable {
 
         return index;
     }
+        public void sync() throws IOException {
+        file.sync();
+    }
 
     @Override
     public void close() throws IOException {

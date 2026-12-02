@@ -18,9 +18,7 @@ public class DiskManager {
     public long appendLine(String line) throws IOException {
         long offset = file.length();
         file.seek(offset);
-
-        String data = line + "\n";
-        file.writeBytes(data);
+        file.write((line + "\n").getBytes(StandardCharsets.UTF_8));
 
         return offset;
     }
@@ -33,9 +31,7 @@ public class DiskManager {
             return null;
         }
 
-        return new String(
-                line.getBytes(StandardCharsets.ISO_8859_1),
-                StandardCharsets.UTF_8);
+        return decode(line);
     }
 
     public List<String> readAllLines() throws IOException {
@@ -45,10 +41,7 @@ public class DiskManager {
         String line;
 
         while ((line = file.readLine()) != null) {
-            String utfLine = new String(
-                    line.getBytes(StandardCharsets.ISO_8859_1),
-                    StandardCharsets.UTF_8);
-            lines.add(utfLine);
+            lines.add(decode(line));
         }
 
         return lines;
@@ -61,11 +54,15 @@ public class DiskManager {
         List<Long> offsets = new ArrayList<>();
 
         for (String line : lines) {
-            offsets.add(file.length());
-            file.writeBytes(line + "\n");
+            offsets.add(file.getFilePointer());
+            file.write((line + "\n").getBytes(StandardCharsets.UTF_8));
         }
 
         return offsets;
+    }
+
+    public void sync() throws IOException {
+        file.getFD().sync();
     }
 
     public void close() throws IOException {
@@ -74,5 +71,11 @@ public class DiskManager {
 
     public long fileSize() throws IOException {
         return file.length();
+    }
+
+    private String decode(String latin1Line) {
+        return new String(
+                latin1Line.getBytes(StandardCharsets.ISO_8859_1),
+                StandardCharsets.UTF_8);
     }
 }

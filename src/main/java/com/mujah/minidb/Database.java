@@ -78,8 +78,14 @@ public class Database implements AutoCloseable {
                 }
             }
         }
+        syncStorage();
         persistTtls();
         wal.clear();
+    }
+
+    private void syncStorage() throws IOException {
+        diskManager.sync();
+        index.sync();
     }
 
     private void applySet(String key, String value) throws IOException {
@@ -91,6 +97,7 @@ public class Database implements AutoCloseable {
         index.remove(key);
 
         if (expiryTimes.remove(key) != null) {
+            index.sync();
             persistTtls();
         }
     }
@@ -105,6 +112,7 @@ public class Database implements AutoCloseable {
         try {
             wal.append("SET " + key + "=" + value);
             applySet(key, value);
+            syncStorage();
             wal.clear();
             maybeCompactWal();
         } finally {
@@ -271,6 +279,7 @@ public class Database implements AutoCloseable {
         try {
             wal.append("DEL " + key);
             applyDelete(key);
+            syncStorage();
             wal.clear();
             maybeCompactWal();
         } finally {
@@ -322,6 +331,7 @@ public class Database implements AutoCloseable {
                 String key = line.substring(0, line.indexOf('='));
                 index.put(key, offsets.get(i));
             }
+            syncStorage();
         } finally {
             lock.unlock();
         }
