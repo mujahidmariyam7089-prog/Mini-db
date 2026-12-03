@@ -6,6 +6,9 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.io.BufferedOutputStream;
+import java.io.FileOutputStream;
+import java.nio.file.Path;
 
 public class DiskManager {
 
@@ -77,5 +80,26 @@ public class DiskManager {
         return new String(
                 latin1Line.getBytes(StandardCharsets.ISO_8859_1),
                 StandardCharsets.UTF_8);
+    }
+        public static List<Long> writeFile(Path target, List<String> lines)
+            throws IOException {
+        List<Long> offsets = new ArrayList<>();
+        long position = 0;
+
+        try (FileOutputStream out = new FileOutputStream(target.toFile());
+             BufferedOutputStream buffered = new BufferedOutputStream(out)) {
+
+            for (String line : lines) {
+                byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
+                offsets.add(position);
+                buffered.write(bytes);
+                position += bytes.length;
+            }
+
+            buffered.flush();
+            out.getFD().sync();
+        }
+
+        return offsets;
     }
 }

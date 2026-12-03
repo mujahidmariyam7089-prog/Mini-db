@@ -9,3 +9,5 @@ target/
 *.wal
 *.index
 *.tmp
+*.compact
+*.commit

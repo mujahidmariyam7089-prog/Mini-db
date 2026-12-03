@@ -1,6 +1,8 @@
 package com.mujah.minidb;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,11 +14,12 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public class Database implements AutoCloseable {
 
-    private static final System.Logger LOGGER = System.getLogger(Database.class.getName());
+    private static final System.Logger LOGGER =
+            System.getLogger(Database.class.getName());
 
     private final String fileName;
-    private final DiskManager diskManager;
-    private final DiskBPlusTree index;
+    private DiskManager diskManager;
+    private DiskBPlusTree index;
     private final WalManager wal;
     private final TtlStore ttlStore;
     private final ReentrantLock lock = new ReentrantLock();
@@ -32,6 +35,9 @@ public class Database implements AutoCloseable {
 
     public Database(String fileName) throws IOException {
         this.fileName = fileName;
+
+        CompactionRecovery.recover(fileName);
+
         this.diskManager = new DiskManager(fileName);
         this.index = new DiskBPlusTree(fileName + ".index");
         this.wal = new WalManager(fileName + ".wal");
@@ -51,6 +57,7 @@ public class Database implements AutoCloseable {
             throw new IOException(
                     "WAL recovery failed: " + e.getMessage(), e);
         }
+
         for (String record : records) {
             if (record.startsWith("SET ")) {
                 String body = record.substring(4);
@@ -78,14 +85,10 @@ public class Database implements AutoCloseable {
                 }
             }
         }
+
         syncStorage();
         persistTtls();
         wal.clear();
-    }
-
-    private void syncStorage() throws IOException {
-        diskManager.sync();
-        index.sync();
     }
 
     private void applySet(String key, String value) throws IOException {
@@ -104,6 +107,11 @@ public class Database implements AutoCloseable {
 
     private void persistTtls() throws IOException {
         ttlStore.save(expiryTimes);
+    }
+
+    private void syncStorage() throws IOException {
+        diskManager.sync();
+        index.sync();
     }
 
     public void set(String key, String value) throws IOException {
@@ -131,34 +139,36 @@ public class Database implements AutoCloseable {
                 return null;
             }
 
-            Long offset = index.get(key);
-
-            if (offset == null) {
-                return null;
-            }
-
-            String line = diskManager.readLineAt(offset);
-
-            if (line == null) {
-                return null;
-            }
-
-            int equalsPosition = line.indexOf('=');
-
-            if (equalsPosition == -1) {
-                return null;
-            }
-
-            String storedKey = line.substring(0, equalsPosition);
-
-            if (!storedKey.equals(key)) {
-                return null;
-            }
-
-            return line.substring(equalsPosition + 1);
+            return readStoredValue(key);
         } finally {
             lock.unlock();
         }
+    }
+
+    private String readStoredValue(String key) throws IOException {
+        Long offset = index.get(key);
+
+        if (offset == null) {
+            return null;
+        }
+
+        String line = diskManager.readLineAt(offset);
+
+        if (line == null) {
+            return null;
+        }
+
+        int equalsPosition = line.indexOf('=');
+
+        if (equalsPosition == -1) {
+            return null;
+        }
+
+        if (!line.substring(0, equalsPosition).equals(key)) {
+            return null;
+        }
+
+        return line.substring(equalsPosition + 1);
     }
 
     public boolean exists(String key) throws IOException {
@@ -311,29 +321,57 @@ public class Database implements AutoCloseable {
         lock.lock();
 
         try {
-            List<String> keys = index.keys();
+            List<String> liveKeys = new ArrayList<>();
             List<String> lines = new ArrayList<>();
+            long now = System.currentTimeMillis();
 
-            for (String key : keys) {
-                String value = get(key);
+            for (String key : index.keys()) {
+                Long expiry = expiryTimes.get(key);
+
+                if (expiry != null && now >= expiry) {
+                    continue;
+                }
+
+                String value = readStoredValue(key);
 
                 if (value != null) {
+                    liveKeys.add(key);
                     lines.add(key + "=" + value);
                 }
             }
 
-            List<Long> offsets = diskManager.rewriteAll(lines);
+            Path newData = Path.of(fileName + ".compact");
+            Path newIndex = Path.of(fileName + ".index.compact");
 
-            index.clear();
+            List<Long> offsets = DiskManager.writeFile(newData, lines);
+            buildIndexFile(newIndex, liveKeys, offsets);
 
-            for (int i = 0; i < lines.size(); i++) {
-                String line = lines.get(i);
-                String key = line.substring(0, line.indexOf('='));
-                index.put(key, offsets.get(i));
+            CompactionRecovery.writeCommitMarker(fileName);
+
+            diskManager.close();
+            index.close();
+
+            try {
+                CompactionRecovery.recover(fileName);
+            } finally {
+                diskManager = new DiskManager(fileName);
+                index = new DiskBPlusTree(fileName + ".index");
             }
-            syncStorage();
         } finally {
             lock.unlock();
+        }
+    }
+
+    private void buildIndexFile(Path target, List<String> keys,
+                                List<Long> offsets) throws IOException {
+        Files.deleteIfExists(target);
+
+        try (DiskBPlusTree fresh = new DiskBPlusTree(target.toString())) {
+            for (int i = 0; i < keys.size(); i++) {
+                fresh.put(keys.get(i), offsets.get(i));
+            }
+
+            fresh.sync();
         }
     }
 
@@ -361,9 +399,9 @@ public class Database implements AutoCloseable {
         try {
             long dataSize = diskManager.fileSize();
 
-            java.nio.file.Path indexPath = java.nio.file.Path.of(fileName + ".index");
-            long indexSize = java.nio.file.Files.exists(indexPath)
-                    ? java.nio.file.Files.size(indexPath)
+            Path indexPath = Path.of(fileName + ".index");
+            long indexSize = Files.exists(indexPath)
+                    ? Files.size(indexPath)
                     : 0;
 
             return "keys: " + count()
@@ -377,8 +415,8 @@ public class Database implements AutoCloseable {
     public void exportTo(String snapshotFile) throws IOException {
         lock.lock();
 
-        try (java.io.BufferedWriter writer = java.nio.file.Files.newBufferedWriter(
-                java.nio.file.Path.of(snapshotFile))) {
+        try (java.io.BufferedWriter writer = Files.newBufferedWriter(
+                Path.of(snapshotFile))) {
 
             for (String key : index.keys()) {
                 String value = get(key);
@@ -397,8 +435,7 @@ public class Database implements AutoCloseable {
         lock.lock();
 
         try {
-            List<String> lines = java.nio.file.Files.readAllLines(
-                    java.nio.file.Path.of(snapshotFile));
+            List<String> lines = Files.readAllLines(Path.of(snapshotFile));
 
             for (String line : lines) {
                 int equalsPosition = line.indexOf('=');
@@ -429,7 +466,6 @@ public class Database implements AutoCloseable {
             expiryTimes.put(key, expiresAt);
             persistTtls();
             wal.clear();
-            maybeCompactWal();
             maybeCompactWal();
         } finally {
             lock.unlock();
@@ -475,6 +511,7 @@ public class Database implements AutoCloseable {
 
             for (String key : new ArrayList<>(expiryTimes.keySet())) {
                 Long expiry = expiryTimes.get(key);
+
                 if (expiry != null && now >= expiry) {
                     applyDelete(key);
                 }
