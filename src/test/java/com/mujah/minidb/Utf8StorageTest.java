@@ -39,7 +39,7 @@ class Utf8StorageTest {
             for (int i = 0; i < 150; i++) {
                 db.set("filler" + i, "x" + i);
             }
-
+            db.compact();
             assertEquals("München", db.get("city"));
         }
 

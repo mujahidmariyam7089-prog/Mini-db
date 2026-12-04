@@ -1,12 +1,15 @@
 package com.mujah.minidb;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -16,6 +19,9 @@ public class Database implements AutoCloseable {
 
     private static final System.Logger LOGGER =
             System.getLogger(Database.class.getName());
+
+    private static final int MAX_KEY_BYTES = 1000;
+    private static final int MIN_STALE_BEFORE_COMPACTION = 100;
 
     private final String fileName;
     private DiskManager diskManager;
@@ -30,8 +36,8 @@ public class Database implements AutoCloseable {
         return thread;
     });
 
-    private static final int WAL_COMPACTION_THRESHOLD = 100;
-    private int operationsSinceCompaction = 0;
+    private int staleLines = 0;
+    private int liveCount = 0;
 
     public Database(String fileName) throws IOException {
         this.fileName = fileName;
@@ -44,8 +50,38 @@ public class Database implements AutoCloseable {
         this.ttlStore = new TtlStore(fileName + ".ttl");
 
         expiryTimes.putAll(ttlStore.load());
+        liveCount = index.keys().size();
         recoverFromWal();
         startExpirySweeper();
+    }
+
+    static void validateKey(String key) {
+        if (key == null || key.isEmpty()) {
+            throw new IllegalArgumentException("Key must not be empty");
+        }
+
+        if (key.indexOf('=') >= 0
+                || key.indexOf('\n') >= 0
+                || key.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException(
+                    "Key must not contain '=', newline, or carriage return");
+        }
+
+        if (key.getBytes(StandardCharsets.UTF_8).length > MAX_KEY_BYTES) {
+            throw new IllegalArgumentException(
+                    "Key is longer than " + MAX_KEY_BYTES + " bytes");
+        }
+    }
+
+    static void validateValue(String value) {
+        if (value == null) {
+            throw new IllegalArgumentException("Value must not be null");
+        }
+
+        if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException(
+                    "Value must not contain newline or carriage return");
+        }
     }
 
     private void recoverFromWal() throws IOException {
@@ -59,31 +95,7 @@ public class Database implements AutoCloseable {
         }
 
         for (String record : records) {
-            if (record.startsWith("SET ")) {
-                String body = record.substring(4);
-                int equalsPosition = body.indexOf('=');
-
-                if (equalsPosition > 0) {
-                    String key = body.substring(0, equalsPosition);
-                    String value = body.substring(equalsPosition + 1);
-                    applySet(key, value);
-                }
-            } else if (record.startsWith("DEL ")) {
-                applyDelete(record.substring(4));
-            } else if (record.startsWith("EXPIRE ")) {
-                String body = record.substring(7);
-                int equalsPosition = body.indexOf('=');
-
-                if (equalsPosition > 0) {
-                    String key = body.substring(0, equalsPosition);
-                    long expiresAt = Long.parseLong(
-                            body.substring(equalsPosition + 1));
-
-                    if (System.currentTimeMillis() < expiresAt) {
-                        expiryTimes.put(key, expiresAt);
-                    }
-                }
-            }
+            applyWalRecord(record);
         }
 
         syncStorage();
@@ -91,12 +103,73 @@ public class Database implements AutoCloseable {
         wal.clear();
     }
 
+    private void applyWalRecord(String record) throws IOException {
+        if (record.startsWith("SET ")) {
+            String body = record.substring(4);
+            int equalsPosition = body.indexOf('=');
+
+            if (equalsPosition > 0) {
+                String key = body.substring(0, equalsPosition);
+                String value = body.substring(equalsPosition + 1);
+                applySet(key, value);
+            }
+        } else if (record.startsWith("DEL ")) {
+            applyDelete(record.substring(4));
+        } else if (record.startsWith("EXPIRE ")) {
+            String body = record.substring(7);
+            int equalsPosition = body.indexOf('=');
+
+            if (equalsPosition > 0) {
+                String key = body.substring(0, equalsPosition);
+                long expiresAt = Long.parseLong(
+                        body.substring(equalsPosition + 1));
+
+                if (System.currentTimeMillis() < expiresAt) {
+                    expiryTimes.put(key, expiresAt);
+                }
+            }
+        } else if (record.startsWith("BATCH ")) {
+            String body = record.substring(6);
+
+            if (body.isEmpty()) {
+                return;
+            }
+
+            for (String encoded : body.split(",")) {
+                String operation;
+
+                try {
+                    operation = new String(
+                            Base64.getDecoder().decode(encoded),
+                            StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException e) {
+                    throw new IOException("Corrupted BATCH record", e);
+                }
+
+                applyWalRecord(operation);
+            }
+        }
+    }
+
     private void applySet(String key, String value) throws IOException {
+        boolean existed = index.get(key) != null;
+
         long newOffset = diskManager.appendLine(key + "=" + value);
         index.put(key, newOffset);
+
+        if (existed) {
+            staleLines++;
+        } else {
+            liveCount++;
+        }
     }
 
     private void applyDelete(String key) throws IOException {
+        if (index.get(key) != null) {
+            liveCount--;
+            staleLines++;
+        }
+
         index.remove(key);
 
         if (expiryTimes.remove(key) != null) {
@@ -115,6 +188,9 @@ public class Database implements AutoCloseable {
     }
 
     public void set(String key, String value) throws IOException {
+        validateKey(key);
+        validateValue(value);
+
         lock.lock();
 
         try {
@@ -123,6 +199,45 @@ public class Database implements AutoCloseable {
             syncStorage();
             wal.clear();
             maybeCompactWal();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void commitBatch(List<String> operations) throws IOException {
+        if (operations.isEmpty()) {
+            return;
+        }
+
+        List<String> encoded = new ArrayList<>();
+
+        for (String operation : operations) {
+            encoded.add(Base64.getEncoder().encodeToString(
+                    operation.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        lock.lock();
+
+        try {
+            wal.append("BATCH " + String.join(",", encoded));
+
+            for (String operation : operations) {
+                applyWalRecord(operation);
+            }
+
+            syncStorage();
+            wal.clear();
+            maybeCompactWal();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public <T> T atomically(Callable<T> action) throws Exception {
+        lock.lock();
+
+        try {
+            return action.call();
         } finally {
             lock.unlock();
         }
@@ -357,6 +472,9 @@ public class Database implements AutoCloseable {
                 diskManager = new DiskManager(fileName);
                 index = new DiskBPlusTree(fileName + ".index");
             }
+
+            staleLines = 0;
+            liveCount = liveKeys.size();
         } finally {
             lock.unlock();
         }
@@ -544,11 +662,9 @@ public class Database implements AutoCloseable {
     }
 
     private void maybeCompactWal() throws IOException {
-        operationsSinceCompaction++;
-
-        if (operationsSinceCompaction >= WAL_COMPACTION_THRESHOLD) {
+        if (staleLines >= MIN_STALE_BEFORE_COMPACTION
+                && staleLines >= liveCount) {
             compact();
-            operationsSinceCompaction = 0;
         }
     }
 }
