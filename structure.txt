@@ -2,10 +2,7 @@ mini-db/
 ├── .gitignore
 ├── README.md
 ├── pom.xml
-├── Dockerfile
-├── .dockerignore
-├── docs/
-│   └── architecture.md
+├── structure.txt
 ├── src/
 │   ├── main/
 │   │   ├── java/
@@ -15,17 +12,16 @@ mini-db/
 │   │   │               ├── Main.java
 │   │   │               ├── Database.java
 │   │   │               ├── Page.java
-│   │   │               ├── BPlusTree.java
 │   │   │               ├── DiskBPlusTree.java
 │   │   │               ├── DiskManager.java
 │   │   │               ├── PageFile.java
 │   │   │               ├── CommandParser.java
 │   │   │               ├── WalManager.java
+│   │   │               ├── TtlStore.java
+│   │   │               ├── CompactionRecovery.java
 │   │   │               ├── MiniDbServer.java
 │   │   │               ├── MiniDbClient.java
-│   │   │               ├── Codec.java
 │   │   │               ├── Transaction.java
-│   │   │               ├── ReplicationManager.java
 │   │   │               └── config/
 │   │   │                   └── ServerConfig.java
 │   │   └── resources/
@@ -36,15 +32,20 @@ mini-db/
 │               └── mujah/
 │                   └── minidb/
 │                       ├── DatabaseTest.java
+│                       ├── DatabaseConcurrentReadWriteTest.java
 │                       ├── PageTest.java
 │                       ├── PageFileTest.java
-│                       ├── BPlusTreeTest.java
 │                       ├── DiskBPlusTreeTest.java
+│                       ├── CompactionTest.java
 │                       ├── MiniDbServerTest.java
-│                       ├── CodecTest.java
+│                       ├── MiniDbEndToEndTest.java
+│                       ├── MiniDbConcurrencyTest.java
 │                       ├── TransactionTest.java
+│                       ├── TransactionAtomicityTest.java
+│                       ├── TtlPersistenceTest.java
+│                       ├── Utf8StorageTest.java
 │                       ├── WalManagerTest.java
-│                       └── ReplicationTest.java
+│                       └── WalManagerDurabilityTest.java
 └── .github/
     └── workflows/
         └── ci.yml
