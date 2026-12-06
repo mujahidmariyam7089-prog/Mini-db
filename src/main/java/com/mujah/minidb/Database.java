@@ -43,23 +43,58 @@ public class Database implements AutoCloseable {
 
         CompactionRecovery.recover(fileName);
 
-        this.diskManager = new DiskManager(fileName);
-            this.diskManager = new DiskManager(fileName);
+        DiskManager dm = null;
+        DiskBPlusTree idx = null;
+        WalManager walManager = null;
         try {
-            this.index = new DiskBPlusTree(fileName + ".index");
-            this.index.keys();
-        } catch (IOException e) {
-            Files.deleteIfExists(Path.of(fileName + ".index"));
-            this.index = new DiskBPlusTree(fileName + ".index");
-            rebuildIndexFromDataFile();
-        }
-        this.wal = new WalManager(fileName + ".wal");
-        this.ttlStore = new TtlStore(fileName + ".ttl");
+            dm = new DiskManager(fileName);
+            this.diskManager = dm;
 
-        expiryTimes.putAll(ttlStore.load());
-        liveCount = index.keys().size();
-        recoverFromWal();
-        startExpirySweeper();
+            try {
+                idx = new DiskBPlusTree(fileName + ".index");
+                idx.keys();
+            } catch (IOException e) {
+                closeQuietly(idx);
+                idx = null;
+                Files.deleteIfExists(Path.of(fileName + ".index"));
+                idx = new DiskBPlusTree(fileName + ".index");
+                this.index = idx;
+                rebuildIndexFromDataFile();
+            }
+            this.index = idx;
+
+            walManager = new WalManager(fileName + ".wal");
+            this.wal = walManager;
+            this.ttlStore = new TtlStore(fileName + ".ttl");
+
+            expiryTimes.putAll(ttlStore.load());
+            liveCount = index.keys().size();
+            recoverFromWal();
+            startExpirySweeper();
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(walManager);
+            closeQuietly(idx);
+            closeQuietly(dm);
+            expiryScheduler.shutdownNow();
+            throw e;
+        }
+    }
+    private static void closeQuietly(AutoCloseable resource) {
+        if (resource != null) {
+            try {
+                resource.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void closeQuietly(DiskManager manager) {
+        if (manager != null) {
+            try {
+                manager.close();
+            } catch (IOException ignored) {
+            }
+        }
     }
 
     static void validateKey(String key) {
