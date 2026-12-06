@@ -7,6 +7,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.CRC32;
 
 public class Page {
 
@@ -56,22 +57,41 @@ public class Page {
             }
         }
 
-        byte[] data = byteStream.toByteArray();
+        byte[] payload = byteStream.toByteArray();
 
-        if (data.length > PAGE_SIZE) {
+        if (payload.length + 4 > PAGE_SIZE) {
             throw new IOException(
-                    "Page is too large: " + data.length + " bytes");
+                    "Page is too large: " + (payload.length + 4) + " bytes");
         }
-
         byte[] page = new byte[PAGE_SIZE];
-        System.arraycopy(data, 0, page, 0, data.length);
+        System.arraycopy(payload, 0, page, 4, payload.length);
+
+        CRC32 crc = new CRC32();
+        crc.update(page, 4, page.length - 4);
+        int checksum = (int) crc.getValue();
+
+        page[0] = (byte) (checksum >>> 24);
+        page[1] = (byte) (checksum >>> 16);
+        page[2] = (byte) (checksum >>> 8);
+        page[3] = (byte) checksum;
 
         return page;
     }
 
     public static Page deserialize(byte[] page) throws IOException {
-        ByteArrayInputStream byteStream =
-                new ByteArrayInputStream(page);
+        CRC32 crc = new CRC32();
+        crc.update(page, 4, page.length - 4);
+
+        int stored = ((page[0] & 0xFF) << 24)
+                | ((page[1] & 0xFF) << 16)
+                | ((page[2] & 0xFF) << 8)
+                | (page[3] & 0xFF);
+
+        if ((int) crc.getValue() != stored) {
+            throw new IOException("Corrupted index page: checksum mismatch");
+        }
+
+        ByteArrayInputStream byteStream = new ByteArrayInputStream(page, 4, page.length - 4);
         DataInputStream in = new DataInputStream(byteStream);
 
         int pageId = in.readInt();

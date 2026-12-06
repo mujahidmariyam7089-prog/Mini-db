@@ -17,8 +17,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public class Database implements AutoCloseable {
 
-    private static final System.Logger LOGGER =
-            System.getLogger(Database.class.getName());
+    private static final System.Logger LOGGER = System.getLogger(Database.class.getName());
 
     private static final int MAX_KEY_BYTES = 1000;
     private static final int MIN_STALE_BEFORE_COMPACTION = 100;
@@ -45,7 +44,15 @@ public class Database implements AutoCloseable {
         CompactionRecovery.recover(fileName);
 
         this.diskManager = new DiskManager(fileName);
-        this.index = new DiskBPlusTree(fileName + ".index");
+            this.diskManager = new DiskManager(fileName);
+        try {
+            this.index = new DiskBPlusTree(fileName + ".index");
+            this.index.keys();
+        } catch (IOException e) {
+            Files.deleteIfExists(Path.of(fileName + ".index"));
+            this.index = new DiskBPlusTree(fileName + ".index");
+            rebuildIndexFromDataFile();
+        }
         this.wal = new WalManager(fileName + ".wal");
         this.ttlStore = new TtlStore(fileName + ".ttl");
 
@@ -165,11 +172,8 @@ public class Database implements AutoCloseable {
     }
 
     private void applyDelete(String key) throws IOException {
-        if (index.get(key) != null) {
-            liveCount--;
-            staleLines++;
-        }
-
+        diskManager.appendLine("#DEL " + Base64.getEncoder()
+                .encodeToString(key.getBytes(StandardCharsets.UTF_8)));
         index.remove(key);
 
         if (expiryTimes.remove(key) != null) {
@@ -481,7 +485,7 @@ public class Database implements AutoCloseable {
     }
 
     private void buildIndexFile(Path target, List<String> keys,
-                                List<Long> offsets) throws IOException {
+            List<Long> offsets) throws IOException {
         Files.deleteIfExists(target);
 
         try (DiskBPlusTree fresh = new DiskBPlusTree(target.toString())) {
@@ -666,5 +670,36 @@ public class Database implements AutoCloseable {
                 && staleLines >= liveCount) {
             compact();
         }
+    }
+
+    private void rebuildIndexFromDataFile() throws IOException {
+        List<String> lines = diskManager.readAllLines();
+        List<long[]> offsets = diskManager.lineStartOffsets();
+        Map<String, Long> latest = new HashMap<>();
+
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+
+            if (line.startsWith("#DEL ")) {
+                String key = new String(
+                        Base64.getDecoder().decode(line.substring(5)),
+                        StandardCharsets.UTF_8);
+                latest.remove(key);
+            } else {
+                int equalsPosition = line.indexOf('=');
+
+                if (equalsPosition > 0) {
+                    latest.put(line.substring(0, equalsPosition),
+                            offsets.get(i)[0]);
+                }
+            }
+        }
+
+        for (Map.Entry<String, Long> entry : latest.entrySet()) {
+            index.put(entry.getKey(), entry.getValue());
+        }
+
+        liveCount = latest.size();
+        staleLines = lines.size() - latest.size();
     }
 }

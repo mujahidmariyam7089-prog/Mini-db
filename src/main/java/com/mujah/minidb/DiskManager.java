@@ -81,13 +81,14 @@ public class DiskManager {
                 latin1Line.getBytes(StandardCharsets.ISO_8859_1),
                 StandardCharsets.UTF_8);
     }
-        public static List<Long> writeFile(Path target, List<String> lines)
+
+    public static List<Long> writeFile(Path target, List<String> lines)
             throws IOException {
         List<Long> offsets = new ArrayList<>();
         long position = 0;
 
         try (FileOutputStream out = new FileOutputStream(target.toFile());
-             BufferedOutputStream buffered = new BufferedOutputStream(out)) {
+                BufferedOutputStream buffered = new BufferedOutputStream(out)) {
 
             for (String line : lines) {
                 byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
@@ -98,6 +99,21 @@ public class DiskManager {
 
             buffered.flush();
             out.getFD().sync();
+        }
+
+        return offsets;
+    }
+
+    public List<long[]> lineStartOffsets() throws IOException {
+        List<long[]> offsets = new ArrayList<>();
+        file.seek(0);
+
+        String line;
+        long offset = 0;
+
+        while ((line = file.readLine()) != null) {
+            offsets.add(new long[] { offset });
+            offset = file.getFilePointer();
         }
 
         return offsets;
