@@ -79,6 +79,7 @@ public class Database implements AutoCloseable {
             throw e;
         }
     }
+
     private static void closeQuietly(AutoCloseable resource) {
         if (resource != null) {
             try {
@@ -102,13 +103,6 @@ public class Database implements AutoCloseable {
             throw new IllegalArgumentException("Key must not be empty");
         }
 
-        if (key.indexOf('=') >= 0
-                || key.indexOf('\n') >= 0
-                || key.indexOf('\r') >= 0) {
-            throw new IllegalArgumentException(
-                    "Key must not contain '=', newline, or carriage return");
-        }
-
         if (key.getBytes(StandardCharsets.UTF_8).length > MAX_KEY_BYTES) {
             throw new IllegalArgumentException(
                     "Key is longer than " + MAX_KEY_BYTES + " bytes");
@@ -118,11 +112,6 @@ public class Database implements AutoCloseable {
     static void validateValue(String value) {
         if (value == null) {
             throw new IllegalArgumentException("Value must not be null");
-        }
-
-        if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
-            throw new IllegalArgumentException(
-                    "Value must not contain newline or carriage return");
         }
     }
 
@@ -148,11 +137,11 @@ public class Database implements AutoCloseable {
     private void applyWalRecord(String record) throws IOException {
         if (record.startsWith("SET ")) {
             String body = record.substring(4);
-            int equalsPosition = body.indexOf('=');
+            int equalsPosition = findUnescapedEquals(body);
 
             if (equalsPosition > 0) {
-                String key = body.substring(0, equalsPosition);
-                String value = body.substring(equalsPosition + 1);
+                String key = unescape(body.substring(0, equalsPosition));
+                String value = unescape(body.substring(equalsPosition + 1));
                 applySet(key, value);
             }
         } else if (record.startsWith("DEL ")) {
@@ -196,9 +185,10 @@ public class Database implements AutoCloseable {
     private void applySet(String key, String value) throws IOException {
         boolean existed = index.get(key) != null;
 
-        long newOffset = diskManager.appendLine(key + "=" + value);
-        index.put(key, newOffset);
-
+        long newOffset = diskManager.appendLine(
+                escape(key) + "=" + escape(value));
+             index.put(key, newOffset); 
+             
         if (existed) {
             staleLines++;
         } else {
@@ -233,7 +223,7 @@ public class Database implements AutoCloseable {
         lock.lock();
 
         try {
-            wal.append("SET " + key + "=" + value);
+            wal.append("SET " + escape(key) + "=" + escape(value));
             applySet(key, value);
             syncStorage();
             wal.clear();
@@ -312,17 +302,17 @@ public class Database implements AutoCloseable {
             return null;
         }
 
-        int equalsPosition = line.indexOf('=');
+        int equalsPosition = findUnescapedEquals(line);
 
         if (equalsPosition == -1) {
             return null;
         }
 
-        if (!line.substring(0, equalsPosition).equals(key)) {
+        if (!unescape(line.substring(0, equalsPosition)).equals(key)) {
             return null;
         }
 
-        return line.substring(equalsPosition + 1);
+        return unescape(line.substring(equalsPosition + 1));
     }
 
     public boolean exists(String key) throws IOException {
@@ -490,7 +480,7 @@ public class Database implements AutoCloseable {
 
                 if (value != null) {
                     liveKeys.add(key);
-                    lines.add(key + "=" + value);
+                    lines.add(escape(key) + "=" + escape(value));
                 }
             }
 
@@ -721,10 +711,10 @@ public class Database implements AutoCloseable {
                         StandardCharsets.UTF_8);
                 latest.remove(key);
             } else {
-                int equalsPosition = line.indexOf('=');
+                int equalsPosition = findUnescapedEquals(line);
 
                 if (equalsPosition > 0) {
-                    latest.put(line.substring(0, equalsPosition),
+                    latest.put(unescape(line.substring(0, equalsPosition)),
                             offsets.get(i)[0]);
                 }
             }
@@ -736,5 +726,62 @@ public class Database implements AutoCloseable {
 
         liveCount = latest.size();
         staleLines = lines.size() - latest.size();
+    }
+
+    static String escape(String text) {
+        StringBuilder result = new StringBuilder();
+
+        for (char c : text.toCharArray()) {
+            switch (c) {
+                case '\\' -> result.append("\\\\");
+                case '=' -> result.append("\\=");
+                case '\n' -> result.append("\\n");
+                case '\r' -> result.append("\\r");
+                default -> result.append(c);
+            }
+        }
+
+        return result.toString();
+    }
+
+    static String unescape(String text) {
+        StringBuilder result = new StringBuilder();
+
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+
+            if (c == '\\' && i + 1 < text.length()) {
+                char next = text.charAt(++i);
+
+                switch (next) {
+                    case '\\' -> result.append('\\');
+                    case '=' -> result.append('=');
+                    case 'n' -> result.append('\n');
+                    case 'r' -> result.append('\r');
+                    default -> result.append(next);
+                }
+            } else {
+                result.append(c);
+            }
+        }
+
+        return result.toString();
+    }
+
+    static int findUnescapedEquals(String line) {
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+
+            if (c == '\\') {
+                i++;
+                continue;
+            }
+
+            if (c == '=') {
+                return i;
+            }
+        }
+
+        return -1;
     }
 }

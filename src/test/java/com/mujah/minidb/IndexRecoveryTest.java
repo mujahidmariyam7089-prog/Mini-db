@@ -29,7 +29,7 @@ class IndexRecoveryTest {
 
         Path index = tempDir.resolve("r1.db.index");
         byte[] bytes = Files.readAllBytes(index);
-        bytes[4096] = (byte) (bytes[4096] ^ 0xFF);
+        bytes[4095] = (byte) (bytes[4095] ^ 0xFF);
         Files.write(index, bytes, StandardOpenOption.TRUNCATE_EXISTING);
 
         try (Database db = new Database(path)) {
