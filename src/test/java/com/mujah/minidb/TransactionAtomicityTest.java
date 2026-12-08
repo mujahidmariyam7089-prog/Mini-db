@@ -86,7 +86,8 @@ class TransactionAtomicityTest {
         }
     }
 
-    @Test
+
+       @Test
     void invalidInputShouldBeRejectedBeforeLogging() throws Exception {
         String path = tempDir.resolve("t5.db").toString();
 
@@ -94,9 +95,7 @@ class TransactionAtomicityTest {
             assertThrows(IllegalArgumentException.class,
                     () -> db.set("", "v"));
             assertThrows(IllegalArgumentException.class,
-                    () -> db.set("a=b", "v"));
-            assertThrows(IllegalArgumentException.class,
-                    () -> db.set("k", "line1\nline2"));
+                    () -> db.set("k", null));
             assertThrows(IllegalArgumentException.class,
                     () -> db.set("x".repeat(1001), "v"));
 
@@ -107,4 +106,5 @@ class TransactionAtomicityTest {
             assertEquals(0, db.count());
         }
     }
+    
 }

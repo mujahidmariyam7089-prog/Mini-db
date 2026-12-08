@@ -67,7 +67,9 @@ public class Database implements AutoCloseable {
             this.wal = walManager;
             this.ttlStore = new TtlStore(fileName + ".ttl");
 
-            expiryTimes.putAll(ttlStore.load());
+            for (Map.Entry<String, Long> entry : ttlStore.load().entrySet()) {
+                expiryTimes.put(decodeTtlKey(entry.getKey()), entry.getValue());
+            }
             liveCount = index.keys().size();
             recoverFromWal();
             startExpirySweeper();
@@ -187,8 +189,8 @@ public class Database implements AutoCloseable {
 
         long newOffset = diskManager.appendLine(
                 escape(key) + "=" + escape(value));
-             index.put(key, newOffset); 
-             
+        index.put(key, newOffset);
+
         if (existed) {
             staleLines++;
         } else {
@@ -208,7 +210,13 @@ public class Database implements AutoCloseable {
     }
 
     private void persistTtls() throws IOException {
-        ttlStore.save(expiryTimes);
+        Map<String, Long> encoded = new HashMap<>();
+
+        for (Map.Entry<String, Long> entry : expiryTimes.entrySet()) {
+            encoded.put(encodeTtlKey(entry.getKey()), entry.getValue());
+        }
+
+        ttlStore.save(encoded);
     }
 
     private void syncStorage() throws IOException {
@@ -783,5 +791,15 @@ public class Database implements AutoCloseable {
         }
 
         return -1;
+    }
+
+    private static String encodeTtlKey(String key) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String decodeTtlKey(String encoded) {
+        return new String(Base64.getUrlDecoder().decode(encoded),
+                StandardCharsets.UTF_8);
     }
 }
