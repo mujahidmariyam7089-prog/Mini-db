@@ -20,8 +20,7 @@ class MiniDbEndToEndTest {
 
     private MiniDbServer startServer(Database database)
             throws InterruptedException {
-        MiniDbServer server =
-                new MiniDbServer(0, database, "secret123");
+        MiniDbServer server = new MiniDbServer(0, database, "secret123");
 
         Thread serverThread = new Thread(() -> {
             try {
@@ -51,10 +50,10 @@ class MiniDbEndToEndTest {
         MiniDbServer server = startServer(database);
 
         try (Socket socket = new Socket("localhost", server.getPort());
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(socket.getInputStream()));
-             PrintWriter writer = new PrintWriter(
-                     socket.getOutputStream(), true)) {
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream()));
+                PrintWriter writer = new PrintWriter(
+                        socket.getOutputStream(), true)) {
 
             writer.println("AUTH secret123");
             assertEquals("OK", reader.readLine());
@@ -97,10 +96,10 @@ class MiniDbEndToEndTest {
         MiniDbServer server = startServer(database);
 
         try (Socket socket = new Socket("localhost", server.getPort());
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(socket.getInputStream()));
-             PrintWriter writer = new PrintWriter(
-                     socket.getOutputStream(), true)) {
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream()));
+                PrintWriter writer = new PrintWriter(
+                        socket.getOutputStream(), true)) {
 
             writer.println("GET name");
             assertEquals("ERR AUTH required", reader.readLine());
@@ -123,16 +122,58 @@ class MiniDbEndToEndTest {
         MiniDbServer server = startServer(database);
 
         try (Socket socket = new Socket("localhost", server.getPort());
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(socket.getInputStream()));
-             PrintWriter writer = new PrintWriter(
-                     socket.getOutputStream(), true)) {
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream()));
+                PrintWriter writer = new PrintWriter(
+                        socket.getOutputStream(), true)) {
 
             writer.println("AUTH secret123");
             assertEquals("OK", reader.readLine());
 
             writer.println("SHUTDOWN");
             assertEquals("OK shutting down", reader.readLine());
+        } finally {
+            server.stop();
+            database.close();
+        }
+    }
+
+    @Test
+    void shouldScanKeysInRange() throws Exception {
+        Database database = new Database(
+                tempDir.resolve("scan.db").toString());
+        MiniDbServer server = startServer(database);
+
+        try (Socket socket = new Socket("localhost", server.getPort());
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream()));
+                PrintWriter writer = new PrintWriter(
+                        socket.getOutputStream(), true)) {
+
+            writer.println("AUTH secret123");
+            assertEquals("OK", reader.readLine());
+
+            writer.println("SET user:1 a");
+            assertEquals("OK", reader.readLine());
+
+            writer.println("SET user:2 b");
+            assertEquals("OK", reader.readLine());
+
+            writer.println("SET user:3 c");
+            assertEquals("OK", reader.readLine());
+
+            writer.println("SET user:4 d");
+            assertEquals("OK", reader.readLine());
+
+            writer.println("SCAN user:2 user:3");
+            assertEquals("user:2,user:3", reader.readLine());
+
+            writer.println("SCAN user:5 user:9");
+            assertEquals("", reader.readLine());
+
+            writer.println("SCAN user:1");
+            assertEquals("ERROR usage: SCAN start end",
+                    reader.readLine());
         } finally {
             server.stop();
             database.close();

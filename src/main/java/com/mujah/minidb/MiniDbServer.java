@@ -21,8 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class MiniDbServer {
-    private static final Logger log =
-            LoggerFactory.getLogger(MiniDbServer.class);
+    private static final Logger log = LoggerFactory.getLogger(MiniDbServer.class);
 
     private static final int DEFAULT_MAX_CLIENTS = 100;
     private static final int IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -39,15 +38,14 @@ public class MiniDbServer {
     private final AtomicInteger clientCount = new AtomicInteger();
     private final AtomicInteger commandCount = new AtomicInteger();
     private final AtomicLong errorCount = new AtomicLong();
-    private final ConcurrentHashMap<String, AtomicLong> commandStats =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AtomicLong> commandStats = new ConcurrentHashMap<>();
 
     public MiniDbServer(int port, Database database, String password) {
         this(port, database, password, DEFAULT_MAX_CLIENTS);
     }
 
     public MiniDbServer(int port, Database database,
-                        String password, int maxClients) {
+            String password, int maxClients) {
         this.port = port;
         this.database = database;
         this.password = password;
@@ -227,8 +225,7 @@ public class MiniDbServer {
     }
 
     private String buildInfo() throws IOException {
-        long uptimeSeconds =
-                (System.currentTimeMillis() - startTimeMillis) / 1000;
+        long uptimeSeconds = (System.currentTimeMillis() - startTimeMillis) / 1000;
 
         StringBuilder info = new StringBuilder();
         info.append("uptime_seconds=").append(uptimeSeconds);
@@ -237,11 +234,10 @@ public class MiniDbServer {
         info.append(",errors=").append(errorCount.get());
         info.append(",keys=").append(database.count());
 
-        commandStats.forEach((name, count) ->
-                info.append(",cmd_")
-                        .append(name.toLowerCase())
-                        .append("=")
-                        .append(count.get()));
+        commandStats.forEach((name, count) -> info.append(",cmd_")
+                .append(name.toLowerCase())
+                .append("=")
+                .append(count.get()));
 
         return info.toString();
     }
@@ -334,6 +330,7 @@ public class MiniDbServer {
                         APPEND key value - add value to the end of a value
                         MULTI / EXEC / DISCARD - transactions
                         PING
+                        SCAN start end - list keys in a range
                         SHUTDOWN
                         EXIT
                         """;
@@ -381,6 +378,15 @@ public class MiniDbServer {
 
                     database.set(parts[1], updated);
                     yield updated;
+                }
+                case "SCAN" -> {
+                    if (parts.length < 3) {
+                        yield "ERROR usage: SCAN start end";
+                    }
+
+                    yield String.join(
+                            ",",
+                            database.scan(parts[1], parts[2]));
                 }
                 default -> "ERROR unknown command: " + parts[0];
             };
