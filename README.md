@@ -1,6 +1,6 @@
 # MiniDB
 
-MiniDB is a persistent key-value database built from scratch in Java 17. It has a disk-based B+Tree index with checksummed pages, an append-only data file, a checksummed write-ahead log, atomic transactions, snapshots, TTL expiry, crash-safe compaction, and a password-protected TCP server with a Redis-style text protocol.
+MiniDB is a persistent key-value database built from scratch in Java 25. It has a disk-based B+Tree index with checksummed pages, an append-only data file, a checksummed write-ahead log, atomic transactions, snapshots, TTL expiry, crash-safe compaction, and a password-protected TCP server with a Redis-style text protocol.
 
 ## Features
 
@@ -23,15 +23,16 @@ MiniDB is a persistent key-value database built from scratch in Java 17. It has 
 | Observability | `INFO` and `STATS` report uptime, clients, errors, and per-command counts |
 | Logging | SLF4J with Logback |
 
+
 ## Requirements
 
-- Java 17 or newer
+- Java 25 or newer
 - Maven 3.8 or newer
 
 ## Getting started
 
 ```bash
-git clone [https://github.com/mujahidmariyam7089-prog/mini-db.git](https://github.com/mujahidmariyam7089-prog/mini-db.git)
+git clone https://github.com/mujahidmariyam7089-prog/mini-db.git
 cd mini-db
 mvn clean test
 ```
@@ -81,6 +82,7 @@ java -cp target/classes com.mujah.minidb.Main client
 | `INFO` | Uptime, clients, errors, per-command counts |
 | `STATS` | Clients, commands processed, key count |
 | `PING` | Replies `PONG` |
+| `SCAN start end` | List keys in a range |
 | `SHUTDOWN` | Stop the server (requires AUTH) |
 
 ## Embedded usage
@@ -167,12 +169,16 @@ src/main/java/com/mujah/minidb/
 ├── DiskManager.java
 ├── DiskBPlusTree.java
 ├── Page.java
+├──Codec.java
+├──BPlusTree.java
+├──BPlusTreeNode.java
 ├── PageFile.java
 ├── TtlStore.java
 ├── CompactionRecovery.java
-├──config/ServerConfig.java
-├── EscapingTest.java
-├── IndexRecoveryTest.java
+├── config/
+│   └── ServerConfig.java
+src/test/java/com/mujah/minidb/
+└── ... one test class per component
 ```
 
 ## Testing
@@ -181,7 +187,7 @@ src/main/java/com/mujah/minidb/
 mvn clean test
 ```
 
-The suite has 62 tests. It covers WAL recovery, torn-tail handling and corruption detection, transaction atomicity, compaction and its crash recovery, TTL persistence, UTF-8 and escaping, index corruption and rebuild, and concurrent readers and writers. End-to-end tests run a real server over sockets and check authentication, `INFO`, `SHUTDOWN`, and the client limit.
+The suite has 63 tests. It covers WAL recovery, torn-tail handling and corruption detection, transaction atomicity, compaction and its crash recovery, TTL persistence, UTF-8 and escaping, index corruption and rebuild, and concurrent readers and writers. End-to-end tests run a real server over sockets and check authentication, `INFO`, `SHUTDOWN`, and the client limit.
 
 ## Roadmap
 
