@@ -32,7 +32,7 @@ MiniDB is a persistent key-value database built from scratch in Java 25. It has 
 ## Getting started
 
 ```bash
-git clone https://github.com/mujahidmariyam7089-prog/mini-db.git
+git clone https://github.com/mujahidmariyam7089-prog/Mini-db.git
 cd mini-db
 mvn clean test
 ```
@@ -191,7 +191,7 @@ The suite has 63 tests. It covers WAL recovery, torn-tail handling and corruptio
 
 ## Roadmap
 
-- Range scan command and cursor-based iteration
+- Cursor-based iteration for large scans
 - WAL segment rotation and checkpoints
 - Configurable fsync policy
 - Larger B+Tree pages and freed-page reuse
