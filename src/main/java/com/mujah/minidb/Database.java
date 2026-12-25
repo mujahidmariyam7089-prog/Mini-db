@@ -29,7 +29,9 @@ public class Database implements AutoCloseable {
     private final TtlStore ttlStore;
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<String, Long> expiryTimes = new HashMap<>();
+    private final SyncPolicy syncPolicy;
     private final ScheduledExecutorService expiryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        
         Thread thread = new Thread(runnable, "mini-db-expiry");
         thread.setDaemon(true);
         return thread;
@@ -39,6 +41,12 @@ public class Database implements AutoCloseable {
     private int liveCount = 0;
 
     public Database(String fileName) throws IOException {
+        this(fileName, SyncPolicy.ALWAYS);
+    }
+
+    public Database(String fileName, SyncPolicy syncPolicy)
+            throws IOException {
+        this.syncPolicy = syncPolicy;
         this.fileName = fileName;
 
         CompactionRecovery.recover(fileName);
@@ -63,7 +71,7 @@ public class Database implements AutoCloseable {
             }
             this.index = idx;
 
-            walManager = new WalManager(fileName + ".wal");
+            walManager = new WalManager(fileName + ".wal", syncPolicy);
             this.wal = walManager;
             this.ttlStore = new TtlStore(fileName + ".ttl");
 
@@ -233,7 +241,7 @@ public class Database implements AutoCloseable {
         try {
             wal.append("SET " + escape(key) + "=" + escape(value));
             applySet(key, value);
-            syncStorage();
+            syncStorageForWrite();
             wal.clear();
             maybeCompactWal();
         } finally {
@@ -262,7 +270,7 @@ public class Database implements AutoCloseable {
                 applyWalRecord(operation);
             }
 
-            syncStorage();
+            syncStorageForWrite();
             wal.clear();
             maybeCompactWal();
         } finally {
@@ -441,7 +449,7 @@ public class Database implements AutoCloseable {
         try {
             wal.append("DEL " + key);
             applyDelete(key);
-            syncStorage();
+            syncStorageForWrite();
             wal.clear();
             maybeCompactWal();
         } finally {
@@ -801,5 +809,10 @@ public class Database implements AutoCloseable {
     private static String decodeTtlKey(String encoded) {
         return new String(Base64.getUrlDecoder().decode(encoded),
                 StandardCharsets.UTF_8);
+    }
+        private void syncStorageForWrite() throws IOException {
+        if (syncPolicy == SyncPolicy.ALWAYS) {
+            syncStorage();
+        }
     }
 }

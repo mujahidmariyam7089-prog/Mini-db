@@ -11,18 +11,16 @@ import java.util.zip.CRC32;
 public class WalManager implements AutoCloseable {
 
     private final RandomAccessFile file;
+    private final SyncPolicy syncPolicy;
 
     public WalManager(String fileName) throws FileNotFoundException {
-        this.file = new RandomAccessFile(fileName, "rw");
+        this(fileName, SyncPolicy.ALWAYS);
     }
 
-    public synchronized void append(String record) throws IOException {
-        byte[] line = (checksum(record) + "|" + record + "\n")
-                .getBytes(StandardCharsets.UTF_8);
-
-        file.seek(file.length());
-        file.write(line);
-        file.getFD().sync();
+    public WalManager(String fileName, SyncPolicy syncPolicy)
+            throws FileNotFoundException {
+        this.file = new RandomAccessFile(fileName, "rw");
+        this.syncPolicy = syncPolicy;
     }
 
     public synchronized List<String> readAll() throws IOException {
@@ -43,8 +41,7 @@ public class WalManager implements AutoCloseable {
                 continue;
             }
 
-            boolean isTornTail =
-                    i == lines.length - 1 && !endsWithNewline;
+            boolean isTornTail = i == lines.length - 1 && !endsWithNewline;
 
             String record;
 
@@ -97,5 +94,16 @@ public class WalManager implements AutoCloseable {
     @Override
     public synchronized void close() throws IOException {
         file.close();
+    }
+        public synchronized void append(String record) throws IOException {
+        byte[] line = (checksum(record) + "|" + record + "\n")
+                .getBytes(StandardCharsets.UTF_8);
+
+        file.seek(file.length());
+        file.write(line);
+
+        if (syncPolicy == SyncPolicy.ALWAYS) {
+            file.getFD().sync();
+        }
     }
 }
