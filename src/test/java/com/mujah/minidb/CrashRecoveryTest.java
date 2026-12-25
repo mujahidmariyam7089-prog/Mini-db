@@ -18,8 +18,7 @@ class CrashRecoveryTest {
     @TempDir
     Path tempDir;
 
-    @Test
-    void shouldRecoverAllAcknowledgedWritesAfterKill() throws Exception {
+    private void checkRecovery(SyncPolicy policy) throws Exception {
         String path = tempDir.resolve("crash.db").toString();
         Random random = new Random(42);
 
@@ -29,7 +28,7 @@ class CrashRecoveryTest {
 
         for (int round = 0; round < rounds; round++) {
             String prefix = "r" + round + "-k";
-            ackedPerRound[round] = runAndKill(path, prefix, random);
+            ackedPerRound[round] = runAndKill(path, prefix, random, policy);
             totalAcked += ackedPerRound[round];
 
             try (Database db = new Database(path)) {
@@ -50,7 +49,7 @@ class CrashRecoveryTest {
         }
     }
 
-    private int runAndKill(String path, String prefix, Random random)
+   private int runAndKill(String path, String prefix, Random random, SyncPolicy policy)
             throws Exception {
         String java = System.getProperty("java.home")
                 + File.separator + "bin" + File.separator + "java";
@@ -60,7 +59,9 @@ class CrashRecoveryTest {
                 "-cp", System.getProperty("java.class.path"),
                 "com.mujah.minidb.CrashWriter",
                 path,
-                prefix);
+                prefix,
+                policy.name()
+            );
         builder.redirectErrorStream(true);
 
         Process process = builder.start();
@@ -94,5 +95,14 @@ class CrashRecoveryTest {
 
         assertTrue(acked.get() > 0, "child never acknowledged a write");
         return acked.get();
+    }
+        @Test
+    void recoversAfterKillWithAlways() throws Exception {
+        checkRecovery(SyncPolicy.ALWAYS);
+    }
+
+    @Test
+    void recoversAfterKillWithNever() throws Exception {
+        checkRecovery(SyncPolicy.NEVER);
     }
 }

@@ -13,12 +13,19 @@ class WriteBenchmark {
 
     @Test
     void measure() throws Exception {
+        for (SyncPolicy policy : SyncPolicy.values()) {
+            run(policy);
+        }
+    }
+
+    private void run(SyncPolicy policy) throws Exception {
         int n = 500;
         long[] writeNanos = new long[n];
         long[] readNanos = new long[n];
 
         try (Database db = new Database(
-                tempDir.resolve("bench.db").toString())) {
+                tempDir.resolve("bench-" + policy + ".db").toString(),
+                policy)) {
 
             long start = System.nanoTime();
             for (int i = 0; i < n; i++) {
@@ -36,8 +43,8 @@ class WriteBenchmark {
             }
             long readTotal = System.nanoTime() - start;
 
-            report("WRITE", n, writeTotal, writeNanos);
-            report("READ", n, readTotal, readNanos);
+            report(policy + " WRITE", n, writeTotal, writeNanos);
+            report(policy + " READ", n, readTotal, readNanos);
         }
     }
 

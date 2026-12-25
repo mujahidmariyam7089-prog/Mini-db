@@ -5,7 +5,11 @@ public class CrashWriter {
         String path = args[0];
         String prefix = args[1];
 
-        Database db = new Database(path);
+                SyncPolicy policy = args.length > 2
+                ? SyncPolicy.valueOf(args[2])
+                : SyncPolicy.ALWAYS;
+
+        Database db = new Database(path, policy);
 
         for (int i = 0; i < 1_000_000; i++) {
             db.set(prefix + i, "value-" + i);
