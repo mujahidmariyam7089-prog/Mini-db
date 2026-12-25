@@ -1,0 +1,98 @@
+package com.mujah.minidb;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.file.Path;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class CrashRecoveryTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldRecoverAllAcknowledgedWritesAfterKill() throws Exception {
+        String path = tempDir.resolve("crash.db").toString();
+        Random random = new Random(42);
+
+        int rounds = 5;
+        int totalAcked = 0;
+        int[] ackedPerRound = new int[rounds];
+
+        for (int round = 0; round < rounds; round++) {
+            String prefix = "r" + round + "-k";
+            ackedPerRound[round] = runAndKill(path, prefix, random);
+            totalAcked += ackedPerRound[round];
+
+            try (Database db = new Database(path)) {
+                for (int r = 0; r <= round; r++) {
+                    for (int i = 0; i < ackedPerRound[r]; i++) {
+                        assertEquals("value-" + i,
+                                db.get("r" + r + "-k" + i),
+                                "lost acknowledged write r" + r + " i" + i);
+                    }
+                }
+
+                long count = db.count();
+                assertTrue(count >= totalAcked,
+                        "count " + count + " < acked " + totalAcked);
+                assertTrue(count <= totalAcked + round + 1,
+                        "count " + count + " too high, acked " + totalAcked);
+            }
+        }
+    }
+
+    private int runAndKill(String path, String prefix, Random random)
+            throws Exception {
+        String java = System.getProperty("java.home")
+                + File.separator + "bin" + File.separator + "java";
+
+        ProcessBuilder builder = new ProcessBuilder(
+                java,
+                "-cp", System.getProperty("java.class.path"),
+                "com.mujah.minidb.CrashWriter",
+                path,
+                prefix);
+        builder.redirectErrorStream(true);
+
+        Process process = builder.start();
+        AtomicInteger acked = new AtomicInteger();
+
+        Thread reader = new Thread(() -> {
+            try (BufferedReader in = new BufferedReader(
+                    new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    if (line.startsWith("ACK ")) {
+                        int n = Integer.parseInt(line.substring(4).trim());
+                        acked.set(n + 1);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        reader.start();
+
+        long deadline = System.currentTimeMillis() + 15_000;
+        while (acked.get() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+
+        Thread.sleep(random.nextInt(400));
+
+        process.destroyForcibly();
+        process.waitFor();
+        reader.join(2000);
+
+        assertTrue(acked.get() > 0, "child never acknowledged a write");
+        return acked.get();
+    }
+}
