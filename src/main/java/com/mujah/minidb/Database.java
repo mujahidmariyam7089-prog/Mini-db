@@ -21,7 +21,9 @@ public class Database implements AutoCloseable {
 
     private static final int MAX_KEY_BYTES = 1000;
     private static final int MIN_STALE_BEFORE_COMPACTION = 100;
-
+    private static final long DEFAULT_SYNC_INTERVAL_MS = 100;
+    private final long syncIntervalMs;
+    private ScheduledExecutorService syncScheduler;
     private final String fileName;
     private DiskManager diskManager;
     private DiskBPlusTree index;
@@ -31,7 +33,7 @@ public class Database implements AutoCloseable {
     private final Map<String, Long> expiryTimes = new HashMap<>();
     private final SyncPolicy syncPolicy;
     private final ScheduledExecutorService expiryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-        
+
         Thread thread = new Thread(runnable, "mini-db-expiry");
         thread.setDaemon(true);
         return thread;
@@ -46,7 +48,18 @@ public class Database implements AutoCloseable {
 
     public Database(String fileName, SyncPolicy syncPolicy)
             throws IOException {
+        this(fileName, syncPolicy, DEFAULT_SYNC_INTERVAL_MS);
+    }
+
+    public Database(String fileName, SyncPolicy syncPolicy,
+            long syncIntervalMs) throws IOException {
+        if (syncIntervalMs <= 0) {
+            throw new IllegalArgumentException(
+                    "Sync interval must be positive");
+        }
+
         this.syncPolicy = syncPolicy;
+        this.syncIntervalMs = syncIntervalMs;
         this.fileName = fileName;
 
         CompactionRecovery.recover(fileName);
@@ -81,7 +94,19 @@ public class Database implements AutoCloseable {
             liveCount = index.keys().size();
             recoverFromWal();
             startExpirySweeper();
+
+            if (syncPolicy == SyncPolicy.INTERVAL) {
+                syncScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread thread = new Thread(r, "minidb-sync");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+                syncScheduler.scheduleWithFixedDelay(this::backgroundSync,
+                        syncIntervalMs, syncIntervalMs,
+                        TimeUnit.MILLISECONDS);
+            }
         } catch (IOException | RuntimeException e) {
+            stopSyncScheduler();
             closeQuietly(walManager);
             closeQuietly(idx);
             closeQuietly(dm);
@@ -544,10 +569,15 @@ public class Database implements AutoCloseable {
 
     public void close() throws IOException {
         expiryScheduler.shutdownNow();
+        stopSyncScheduler();
 
         lock.lock();
 
         try {
+            if (syncPolicy == SyncPolicy.INTERVAL) {
+                syncStorage();
+            }
+
             index.close();
             diskManager.close();
             wal.close();
@@ -555,7 +585,6 @@ public class Database implements AutoCloseable {
             lock.unlock();
         }
     }
-
     public String stats() throws IOException {
         lock.lock();
 
@@ -810,9 +839,36 @@ public class Database implements AutoCloseable {
         return new String(Base64.getUrlDecoder().decode(encoded),
                 StandardCharsets.UTF_8);
     }
-        private void syncStorageForWrite() throws IOException {
+
+    private void syncStorageForWrite() throws IOException {
         if (syncPolicy == SyncPolicy.ALWAYS) {
             syncStorage();
+        }
+    }
+        private void backgroundSync() {
+        lock.lock();
+
+        try {
+            syncStorage();
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(System.Logger.Level.ERROR,
+                    "Background sync failed", e);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void stopSyncScheduler() {
+        if (syncScheduler == null) {
+            return;
+        }
+
+        syncScheduler.shutdown();
+
+        try {
+            syncScheduler.awaitTermination(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }
