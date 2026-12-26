@@ -100,6 +100,10 @@ class CrashRecoveryTest {
     void recoversAfterKillWithAlways() throws Exception {
         checkRecovery(SyncPolicy.ALWAYS);
     }
+        @Test
+    void recoversAfterKillWithInterval() throws Exception {
+        checkRecovery(SyncPolicy.INTERVAL);
+    }
 
     @Test
     void recoversAfterKillWithNever() throws Exception {
