@@ -160,6 +160,10 @@ public class Database implements AutoCloseable {
                     "WAL recovery failed: " + e.getMessage(), e);
         }
 
+                if (!records.isEmpty()) {
+            rebuildIndexAfterInterruptedWrite();
+        }
+
         for (String record : records) {
             applyWalRecord(record);
         }
@@ -870,5 +874,11 @@ public class Database implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+        private void rebuildIndexAfterInterruptedWrite() throws IOException {
+        index.close();
+        Files.deleteIfExists(Path.of(fileName + ".index"));
+        index = new DiskBPlusTree(fileName + ".index");
+        rebuildIndexFromDataFile();
     }
 }

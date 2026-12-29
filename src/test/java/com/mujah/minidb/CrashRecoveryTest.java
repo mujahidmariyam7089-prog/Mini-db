@@ -9,7 +9,7 @@ import java.io.InputStreamReader;
 import java.nio.file.Path;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
-
+import java.nio.file.Files;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,10 +33,28 @@ class CrashRecoveryTest {
 
             try (Database db = new Database(path)) {
                 for (int r = 0; r <= round; r++) {
-                    for (int i = 0; i < ackedPerRound[r]; i++) {
-                        assertEquals("value-" + i,
-                                db.get("r" + r + "-k" + i),
-                                "lost acknowledged write r" + r + " i" + i);
+                                        for (int i = 0; i < ackedPerRound[r]; i++) {
+                        String key = "r" + r + "-k" + i;
+                        String actual = db.get(key);
+
+                        if (actual == null) {
+                            String data = Files.readString(Path.of(path));
+                            boolean inData = data.contains(key + "=value-" + i);
+
+                            try (DiskBPlusTree probe =
+                                    new DiskBPlusTree(path + ".index")) {
+                                throw new AssertionError("lost " + key
+                                        + ": inDataFile=" + inData
+                                        + ", inIndexKeys="
+                                        + probe.keys().contains(key)
+                                        + ", indexGet=" + probe.get(key)
+                                        + ", indexKeyCount="
+                                        + probe.keys().size());
+                            }
+                        }
+
+                        assertEquals("value-" + i, actual,
+                                "wrong value " + key);
                     }
                 }
 
