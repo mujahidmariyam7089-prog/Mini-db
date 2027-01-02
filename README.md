@@ -198,3 +198,28 @@ The suite has 63 tests. It covers WAL recovery, torn-tail handling and corruptio
 - Replication
 - TLS support
 
+## Durability and sync policies
+
+MiniDB accepts a `SyncPolicy` when opening a database. The default is
+`ALWAYS`.
+
+| Policy | Survives process kill | Survives power loss | Write throughput (500 ops) |
+|---|---|---|---|
+| `ALWAYS` | Yes | Yes | ~250–310 writes/s |
+| `INTERVAL` | Yes | Loses up to one interval (100 ms by default) | ~1,900 writes/s |
+| `NEVER` | Yes | Loses everything since the OS last flushed | ~2,900–5,400 writes/s |
+
+`ALWAYS` fsyncs the WAL, data file and index on every write. That is the
+safest choice and the default.
+
+`INTERVAL` skips the per-write fsync and runs a background sync every
+`syncIntervalMs` (100 ms by default), plus a final sync on close. Writes
+still reach the OS immediately, so a killed process loses nothing.
+
+`NEVER` relies on the operating system to flush data eventually. It is
+fastest and appropriate for caches and tests, not for data you cannot
+rebuild.
+
+Benchmarks are single runs of 500 operations with no warm-up. Compare
+policies within one run, not across runs.
+
