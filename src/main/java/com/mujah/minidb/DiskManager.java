@@ -14,10 +14,10 @@ public class DiskManager {
 
     private final RandomAccessFile file;
 
-    public DiskManager(String fileName) throws FileNotFoundException {
+     public DiskManager(String fileName) throws IOException {
         this.file = new RandomAccessFile(fileName, "rw");
+        trimTornTail(this.file);
     }
-
     public long appendLine(String line) throws IOException {
         long offset = file.length();
         file.seek(offset);
@@ -71,7 +71,24 @@ public class DiskManager {
     public void close() throws IOException {
         file.close();
     }
+        private static void trimTornTail(RandomAccessFile file) throws IOException {
+        long length = file.length();
 
+        if (length == 0) {
+            return;
+        }
+
+        for (long position = length - 1; position >= 0; position--) {
+            file.seek(position);
+
+                        if (file.readByte() == '\n') {
+                file.setLength(position + 1);
+                return;
+            }
+        }
+
+        file.setLength(0);
+    }
     public long fileSize() throws IOException {
         return file.length();
     }
